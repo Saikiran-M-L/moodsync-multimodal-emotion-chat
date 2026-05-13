@@ -1,0 +1,11 @@
+.env
+.DS_Store
+**/__pycache__/
+*.py[cod]
+
+# FER-2013 raw CSV is ~300MB — GitHub blocks files >100MB; download via Kaggle / download_dataset.py
+src/fer2013.csv
+**/fer2013.csv
+
+# Optional: large training artifacts (uncomment if you keep weights locally)
+# src/model.weights.h5
