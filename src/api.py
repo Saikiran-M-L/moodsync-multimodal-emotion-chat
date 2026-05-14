@@ -50,9 +50,14 @@ app.add_middleware(
     allow_origins=[
         "http://localhost:5173",
         "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
         "http://localhost:4173",
         "http://127.0.0.1:4173",
     ],
+    # Vite may pick another port; direct fetch to :8000 (without proxy) needs
+    # a matching Origin.
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -132,6 +137,20 @@ def get_question_engine():
     )
 
 
+@lru_cache(maxsize=1)
+def get_audio_emotion_service():
+    from media_emotion_service import AudioEmotionService
+
+    return AudioEmotionService(model_id=os.getenv("MOODSYNC_AUDIO_MODEL", "superb/wav2vec2-base-superb-er"))
+
+
+@lru_cache(maxsize=1)
+def get_video_emotion_service():
+    from media_emotion_service import VideoEmotionService
+
+    return VideoEmotionService(model_id=os.getenv("MOODSYNC_VIDEO_MODEL", "trpakov/vit-face-expression"))
+
+
 def decode_upload_to_frame(upload: UploadFile, data: bytes) -> np.ndarray:
     import cv2
 
@@ -196,6 +215,8 @@ def health() -> Dict[str, Any]:
             },
             "text": {"loaded": get_text_pipeline.cache_info().currsize > 0},
             "question_engine": {"loaded": get_question_engine.cache_info().currsize > 0},
+            "audio_upload": {"loaded": get_audio_emotion_service.cache_info().currsize > 0},
+            "video_upload": {"loaded": get_video_emotion_service.cache_info().currsize > 0},
         },
     }
 
@@ -211,6 +232,8 @@ def status(load: bool = False) -> Dict[str, Any]:
             "visual": _model_status("VisualEmotionCNN", get_visual_model),
             "text": _model_status("TextAnalysisPipeline", get_text_pipeline),
             "question_engine": _model_status("GenerativeQuestionEngine", get_question_engine),
+            "audio_upload": _model_status("AudioEmotionService", get_audio_emotion_service),
+            "video_upload": _model_status("VideoEmotionService", get_video_emotion_service),
         },
     }
 
@@ -263,3 +286,19 @@ def respond(request: RespondRequest) -> Dict[str, Any]:
         "fusion": fusion.to_dict(),
         "question": question.__dict__,
     }
+
+
+@app.post("/api/audio-emotion")
+async def analyze_audio_emotion(file: UploadFile = File(...)) -> Dict[str, Any]:
+    return get_audio_emotion_service().analyze(
+        data=await file.read(),
+        filename=file.filename or "uploaded-audio",
+    )
+
+
+@app.post("/api/video-emotion")
+async def analyze_video_emotion(file: UploadFile = File(...)) -> Dict[str, Any]:
+    return get_video_emotion_service().analyze(
+        data=await file.read(),
+        filename=file.filename or "uploaded-video",
+    )

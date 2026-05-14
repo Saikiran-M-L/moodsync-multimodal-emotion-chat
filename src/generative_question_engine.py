@@ -25,6 +25,18 @@ except ImportError:
     ollama = None
 
 
+def _get_ollama_client():
+    """Return the Ollama package, retrying import if it was installed after startup."""
+    global ollama
+    if ollama is None:
+        try:
+            import ollama as ollama_package
+            ollama = ollama_package
+        except ImportError:
+            return None
+    return ollama
+
+
 EMOTION_ALIASES = {
     "angry": "anger",
     "anger": "anger",
@@ -269,13 +281,14 @@ class GenerativeQuestionEngine:
 
     def _verify_ollama(self):
         """Check that Ollama is running and the model is available."""
-        if ollama is None:
+        ollama_client = _get_ollama_client()
+        if ollama_client is None:
             print("[!] Ollama Python package not installed. Fallback questions will be used.")
             return
 
         try:
             # Lightweight ping
-            ollama.list()
+            ollama_client.list()
             print(f"[GenerativeEngine] Ollama connected. Model: {self.model}")
         except Exception as e:
             print(f"[!] Ollama connection failed: {e}")
@@ -450,10 +463,11 @@ Good examples:
         strategy = self._infer_strategy(fused_result)
 
         try:
-            if ollama is None:
+            ollama_client = _get_ollama_client()
+            if ollama_client is None:
                 raise RuntimeError("Ollama Python package is not installed")
 
-            response = ollama.chat(
+            response = ollama_client.chat(
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 options={
@@ -471,7 +485,7 @@ Good examples:
 
             # Retry if empty or too short
             if retry_on_empty and not self._is_valid_question(question):
-                response = ollama.chat(
+                response = ollama_client.chat(
                     model=self.model,
                     messages=[
                         {"role": "user", "content": prompt},
@@ -708,10 +722,11 @@ YOUR QUESTION:"""
         opening_temp = min(0.92, float(self.temperature) + 0.12)
 
         try:
-            if ollama is None:
+            ollama_client = _get_ollama_client()
+            if ollama_client is None:
                 raise RuntimeError("Ollama Python package is not installed")
 
-            response = ollama.chat(
+            response = ollama_client.chat(
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 options={
@@ -725,7 +740,7 @@ YOUR QUESTION:"""
             question = self._clean_output(raw_output)
 
             if not self._is_valid_opening_question(question, emotion):
-                response = ollama.chat(
+                response = ollama_client.chat(
                     model=self.model,
                     messages=[
                         {"role": "user", "content": prompt},

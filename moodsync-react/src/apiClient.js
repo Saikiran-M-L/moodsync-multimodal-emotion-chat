@@ -1,4 +1,23 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+/**
+ * Base URL for MoodSync FastAPI.
+ * - Default (unset): same-origin `/api/...` so Vite's dev/preview proxy can reach Python on 127.0.0.1:8000
+ *   (fixes CORS when the app runs on :5174+ or http://<LAN-IP>:5173, and avoids "wrong localhost" on phones).
+ * - Set VITE_API_BASE_URL when the UI and API are on different deployed origins.
+ */
+function resolveApiBase() {
+  const raw = import.meta.env.VITE_API_BASE_URL;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    return raw.trim().replace(/\/$/, "");
+  }
+  return "";
+}
+
+const API_BASE_URL = resolveApiBase();
+
+function apiUrl(path) {
+  const p = path.startsWith("/") ? path : `/${path}`;
+  return API_BASE_URL ? `${API_BASE_URL}${p}` : p;
+}
 
 const VISUAL_TO_SHARED = {
   Angry: "anger",
@@ -77,7 +96,7 @@ export async function analyzeVisual(imageBlob) {
   const form = new FormData();
   form.append("image", imageBlob, "camera-frame.png");
 
-  const response = await fetch(`${API_BASE_URL}/api/visual`, {
+  const response = await fetch(apiUrl("/api/visual"), {
     method: "POST",
     body: form,
   });
@@ -91,7 +110,7 @@ export async function analyzeVisual(imageBlob) {
 }
 
 export async function respondWithModels({ text, visualResult, history, fusionStrategy, visualWeight }) {
-  const response = await fetch(`${API_BASE_URL}/api/respond`, {
+  const response = await fetch(apiUrl("/api/respond"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -106,6 +125,31 @@ export async function respondWithModels({ text, visualResult, history, fusionStr
   if (!response.ok) {
     const detail = await readError(response);
     throw new Error(detail || `Response API failed (${response.status})`);
+  }
+
+  return response.json();
+}
+
+export async function analyzeAudioEmotion(file) {
+  return analyzeMediaEmotion("/api/audio-emotion", file, "audio");
+}
+
+export async function analyzeVideoEmotion(file) {
+  return analyzeMediaEmotion("/api/video-emotion", file, "video");
+}
+
+async function analyzeMediaEmotion(path, file, fieldName) {
+  const form = new FormData();
+  form.append("file", file, file.name || `${fieldName}-upload`);
+
+  const response = await fetch(apiUrl(path), {
+    method: "POST",
+    body: form,
+  });
+
+  if (!response.ok) {
+    const detail = await readError(response);
+    throw new Error(detail || `${fieldName} emotion API failed (${response.status})`);
   }
 
   return response.json();

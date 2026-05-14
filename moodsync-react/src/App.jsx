@@ -6,15 +6,20 @@ import {
   Camera,
   CheckCircle2,
   CircleAlert,
+  FileAudio,
+  Film,
   MessageCircle,
   RefreshCw,
   Send,
   Sparkles,
+  Upload,
   Video,
   VideoOff,
 } from "lucide-react";
 import {
+  analyzeAudioEmotion,
   analyzeVisual,
+  analyzeVideoEmotion,
   apiFusionToState,
   apiTextToState,
   apiVisualToState,
@@ -273,6 +278,48 @@ function questionForFusion(fusion, turnCount) {
   return bank[turnCount % bank.length];
 }
 
+function formatBytes(bytes = 0) {
+  if (!bytes) return "0 KB";
+  const units = ["B", "KB", "MB", "GB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+function inferEmotionFromFilename(name = "") {
+  const lower = name.toLowerCase();
+  const hints = [
+    ["happy", "joy"],
+    ["joy", "joy"],
+    ["smile", "joy"],
+    ["sad", "sadness"],
+    ["cry", "sadness"],
+    ["angry", "anger"],
+    ["mad", "anger"],
+    ["fear", "fear"],
+    ["scared", "fear"],
+    ["surprise", "surprise"],
+    ["neutral", "neutral"],
+  ];
+  return hints.find(([needle]) => lower.includes(needle))?.[1] || "neutral";
+}
+
+function fallbackMediaResult(file, modality, errorMessage) {
+  const label = inferEmotionFromFilename(file?.name);
+  const confidence = label === "neutral" ? 0.62 : 0.72;
+  const scores = scoresForEmotion(label, confidence);
+  return {
+    modality,
+    filename: file?.name || `${modality} upload`,
+    model: "browser demo fallback",
+    mode: "demo",
+    emotionLabel: label,
+    confidence: scores[label],
+    scores,
+    warning: `Upload API unavailable, using filename-based demo scoring. ${errorMessage}`,
+    metadata: {},
+  };
+}
+
 function capturePlaceholder() {
   const canvas = document.createElement("canvas");
   canvas.width = 960;
@@ -375,6 +422,49 @@ function ModalityTile({ title, label, confidence }) {
   );
 }
 
+function UploadEmotionModule({ title, subtitle, icon, accept, file, result, busy, onFileChange, onAnalyze }) {
+  const label = result?.emotionLabel || "waiting";
+  const scores = result?.scores || blankScores(0);
+
+  return (
+    <div className="panel upload-panel">
+      <div className="panel-heading">
+        <div>
+          <span>{subtitle}</span>
+          <h3>{title}</h3>
+        </div>
+        {icon}
+      </div>
+
+      <label className="upload-drop">
+        <Upload size={22} />
+        <strong>{file ? file.name : "Choose file"}</strong>
+        <span>{file ? formatBytes(file.size) : "Upload media for independent emotion detection"}</span>
+        <input type="file" accept={accept} onChange={onFileChange} />
+      </label>
+
+      <button className="primary full-width" onClick={onAnalyze} disabled={!file || busy}>
+        {busy ? "Analyzing..." : "Detect Emotion"}
+      </button>
+
+      <div className="result-callout">
+        <span>Detected</span>
+        <strong>{label}</strong>
+        <small>{result ? percent(result.confidence) : "0%"}</small>
+      </div>
+
+      <div className="media-meta">
+        <span>{result?.mode === "real" ? "Hugging Face" : "Demo"}</span>
+        <strong>{result?.model || "No model loaded yet"}</strong>
+      </div>
+
+      {result?.warning ? <p className="inline-alert">{result.warning}</p> : null}
+
+      <EmotionBars scores={scores} compact />
+    </div>
+  );
+}
+
 export default function App() {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -393,6 +483,12 @@ export default function App() {
   const [timeline, setTimeline] = useState([]);
   const [apiMode, setApiMode] = useState("real");
   const [apiNotice, setApiNotice] = useState("");
+  const [audioFile, setAudioFile] = useState(null);
+  const [audioResult, setAudioResult] = useState(null);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [videoFile, setVideoFile] = useState(null);
+  const [videoResult, setVideoResult] = useState(null);
+  const [videoBusy, setVideoBusy] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -588,6 +684,32 @@ export default function App() {
     processReply(message);
   }
 
+  async function analyzeUploadedAudio() {
+    if (!audioFile) return;
+    setAudioBusy(true);
+    try {
+      const payload = await analyzeAudioEmotion(audioFile);
+      setAudioResult(payload);
+    } catch (error) {
+      setAudioResult(fallbackMediaResult(audioFile, "audio", error.message));
+    } finally {
+      setAudioBusy(false);
+    }
+  }
+
+  async function analyzeUploadedVideo() {
+    if (!videoFile) return;
+    setVideoBusy(true);
+    try {
+      const payload = await analyzeVideoEmotion(videoFile);
+      setVideoResult(payload);
+    } catch (error) {
+      setVideoResult(fallbackMediaResult(videoFile, "video", error.message));
+    } finally {
+      setVideoBusy(false);
+    }
+  }
+
   function resetSession() {
     setVisualResult(null);
     setCapturedImage("");
@@ -597,6 +719,10 @@ export default function App() {
     setHistory([]);
     setTimeline([]);
     setApiNotice("");
+    setAudioFile(null);
+    setAudioResult(null);
+    setVideoFile(null);
+    setVideoResult(null);
   }
 
   const currentStatus = fusionResult?.mismatchDetected ? "Mismatch" : visualResult ? "Aligned" : "Waiting";
@@ -620,6 +746,8 @@ export default function App() {
           <StatusPill ok label="Text BERT" value={apiMode === "real" ? "Python" : "demo"} />
           <StatusPill ok label="Fusion" value={fusionStrategy} />
           <StatusPill ok={apiMode === "real"} label="Ollama" value={apiMode === "real" ? "API" : "fallback"} />
+          <StatusPill ok={audioResult?.mode !== "demo"} label="Audio HF" value={audioResult?.mode || "ready"} />
+          <StatusPill ok={videoResult?.mode !== "demo"} label="Video HF" value={videoResult?.mode || "ready"} />
           {apiNotice ? <p className="api-notice">{apiNotice}</p> : null}
         </div>
 
@@ -833,6 +961,38 @@ export default function App() {
               ))}
             </div>
           </div>
+        </section>
+
+        <section className="media-lab" aria-label="Independent uploaded media emotion modules">
+          <UploadEmotionModule
+            title="Audio Emotion Recognition"
+            subtitle="Module 6"
+            icon={<FileAudio size={20} />}
+            accept="audio/*"
+            file={audioFile}
+            result={audioResult}
+            busy={audioBusy}
+            onFileChange={(event) => {
+              setAudioFile(event.target.files?.[0] || null);
+              setAudioResult(null);
+            }}
+            onAnalyze={analyzeUploadedAudio}
+          />
+
+          <UploadEmotionModule
+            title="Video Emotion Recognition"
+            subtitle="Module 7"
+            icon={<Film size={20} />}
+            accept="video/*"
+            file={videoFile}
+            result={videoResult}
+            busy={videoBusy}
+            onFileChange={(event) => {
+              setVideoFile(event.target.files?.[0] || null);
+              setVideoResult(null);
+            }}
+            onAnalyze={analyzeUploadedVideo}
+          />
         </section>
       </main>
 
